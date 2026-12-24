@@ -1231,3 +1231,74 @@ def test_a_light_in_the_corner_keeps_its_label_on_the_frame(run):
     corner = run(big, debug_output_connected=True, light_position_x=0.99, light_position_y=0.01)[2]
     assert corner.shape == (1, 768, 1344, 3)
     assert torch.isfinite(corner).all()
+
+
+# --- v4.1.0 audit: lights that pointed the wrong way ------------------------
+
+
+def test_a_gradient_light_shines_into_the_frame(run):
+    """A light at an edge must light the picture, not the strip behind it.
+
+    The direction used to run from the frame centre out through the light, so
+    the mask was exactly zero on the side the subject is on.
+    """
+    flat = torch.full((1, 100, 100, 3), 0.25)
+    for x, y in ((0.8, 0.5), (0.2, 0.5), (0.5, 0.2), (0.5, 0.8)):
+        lit = run(
+            flat,
+            lighting_mode="Colored Light",
+            mask_shape="Directional gradient",
+            light_position_x=x,
+            light_position_y=y,
+            light_intensity=0.5,
+            mask_blur=0.0,
+        )[0]
+        delta = (lit - flat)[0].mean(-1)
+
+        def sample(px, py):
+            return float(delta[int(py * 100), int(px * 100)])
+
+        inward = sample(x + (0.5 - x) / 3, y + (0.5 - y) / 3)
+        outward = sample(x - (0.5 - x) / 3, y - (0.5 - y) / 3)
+        assert inward > 0.1, (x, y, inward)
+        assert outward < 1e-3, (x, y, outward)
+
+
+def _rim_sides(node, x, y):
+    mask = _subject_mask(height=200, width=200, top=60, bottom=140, left=60, right=140)[0].numpy()
+    rim = node.calculate_rim_mask(torch.ones(200, 200).numpy(), mask, x, y)
+    return {
+        "top": rim[59:61, 100].max(),
+        "bottom": rim[139:141, 100].max(),
+        "left": rim[100, 59:61].max(),
+        "right": rim[100, 139:141].max(),
+    }
+
+
+def test_the_rim_falls_on_the_edge_facing_the_light(node):
+    """A light beside the subject lit the far edge, inside its own shadow."""
+    for position, near, far in (
+        ((0.5, 0.05), "top", "bottom"),
+        ((0.5, 0.95), "bottom", "top"),
+        ((0.05, 0.5), "left", "right"),
+        ((1.0, 0.5), "right", "left"),
+    ):
+        sides = _rim_sides(node, *position)
+        assert sides[near] > 0.9, (position, sides)
+        assert sides[far] < 0.05, (position, sides)
+
+
+def test_a_light_hidden_behind_the_subject_rims_every_edge(node):
+    sides = _rim_sides(node, 0.5, 0.5)
+    assert min(sides.values()) > 0.9, sides
+
+
+def test_scaled_corrections_never_invert_the_image(node):
+    """effect_strength scales past -100, where the blend factor went negative."""
+    red = torch.tensor([0.8, 0.2, 0.2]).view(1, 1, 1, 3).repeat(1, 4, 4, 1)
+    out = node.apply_color_correction(red, saturation=-250.0)[0, 0, 0]
+    assert out[0] >= out[1], "red turned cyan"
+
+    ramp = torch.linspace(0, 1, 8).view(1, 1, 8, 1).repeat(1, 1, 1, 3)
+    out = node.apply_color_correction(ramp, contrast=-250.0)[0, 0, :, 0]
+    assert out[-1] >= out[0], "contrast produced a negative"

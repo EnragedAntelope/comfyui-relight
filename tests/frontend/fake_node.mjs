@@ -56,6 +56,16 @@ export function makeNode(overrides = {}) {
             : widget.default,
         options: widget.options ? { values: [...widget.options] } : {},
         callback: undefined,
+        // Frontend 1.62: a write of `false` is ignored while the type is still
+        // a "hidden-*" one. A plain property hid a restore-order bug.
+        _hidden: undefined,
+        get hidden() {
+            return this._hidden;
+        },
+        set hidden(value) {
+            if (!value && this.type.startsWith("hidden-")) return;
+            this._hidden = value;
+        },
     }));
     return {
         comfyClass: schema.node_class,

@@ -1,4 +1,5 @@
 import { app } from "../../scripts/app.js";
+import { applyVisibility } from "./relight_ui.js";
 
 /*
  * A working "Fix node (recreate)" for ReLight.
@@ -157,7 +158,7 @@ export function copyWidgetValues(from, to) {
 
 /**
  * Replace *node* with a fresh instance of the same type, keeping its position,
- * size, title, colours, widget values and every link.
+ * size, title, colours, mute/bypass state, widget values and every link.
  */
 export function recreateNode(node) {
     const graph = node.graph || app.graph;
@@ -177,6 +178,7 @@ export function recreateNode(node) {
     if (node.title) fresh.title = node.title;
     if (node.color) fresh.color = node.color;
     if (node.bgcolor) fresh.bgcolor = node.bgcolor;
+    if (node.mode !== undefined) fresh.mode = node.mode; // muted / bypassed
     graph.add(fresh);
 
     const dropped = copyWidgetValues(node, fresh);
@@ -226,6 +228,9 @@ export function recreateNode(node) {
             dropped.join(", ")
         );
     }
+
+    // Copying values runs no widget callback, and Nodes 2.0 has no draw loop.
+    applyVisibility(fresh);
 
     if (typeof graph.afterChange === "function") graph.afterChange();
     if (app.canvas) app.canvas.setDirty(true, true);

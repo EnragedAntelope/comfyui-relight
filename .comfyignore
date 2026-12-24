@@ -1,0 +1,8 @@
+# Development-only files, kept out of the Comfy Registry install archive.
+# GitHub and a git-clone install are unaffected. README images are absolute
+# URLs, so docs/ is not needed at runtime.
+tests/
+scripts/
+docs/
+.github/
+requirements-dev.txt

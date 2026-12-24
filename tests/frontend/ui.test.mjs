@@ -327,3 +327,67 @@ test("a user label survives a preset being applied and cleared", () => {
     applyVisibility(node);
     assert.equal(blur.label, "Softness", "the user's own label was not restored");
 });
+
+test("a preset's lighting mode decides which colour controls are live", () => {
+    // "Warm Sunset Glow" runs in Both whatever the widget says, so light 2's
+    // colour is lighting the image and must be on screen.
+    const hidden = widgetsToHide(values({
+        preset: "Warm Sunset Glow", lighting_mode: "Color Correction", num_light_sources: 2,
+    }));
+    assert.equal(hidden.has("light2_color_r"), false);
+    assert.equal(hidden.has("light2_intensity"), false);
+});
+
+test("outer grading is hidden only while a subject mode has a mask", () => {
+    for (const interaction of ["Light in front of subject", "Light behind subject (rim)"]) {
+        const v = values({ subject_interaction: interaction });
+        assert.ok(widgetsToHide(v, true).has("outer_gamma"), interaction);
+        assert.equal(widgetsToHide(v, true).has("inner_gamma"), false, interaction);
+        // No mask: the node falls back to plain lighting, where outer_* works.
+        assert.equal(widgetsToHide(v, false).has("outer_gamma"), false, interaction);
+    }
+    assert.equal(widgetsToHide(values({}), true).has("outer_gamma"), false);
+});
+
+test("the inner radius is hidden exactly when nothing reads it", () => {
+    const FRONT = "Light in front of subject";
+    const RIM = "Light behind subject (rim)";
+    const GRADIENT = "Directional gradient";
+    const RADIAL = "Radial falloff";
+    for (const [lighting_mode, mask_shape, subject_interaction, mask, hiddenExpected] of [
+        ["Color Correction", RADIAL, "None", false, false],
+        ["Color Correction", GRADIENT, "None", false, false],
+        ["Colored Light", RADIAL, "None", false, false],
+        ["Colored Light", GRADIENT, "None", false, true],
+        ["Both", RADIAL, FRONT, true, true],
+        ["Both", RADIAL, FRONT, false, false],
+        ["Both", RADIAL, RIM, true, false],
+        ["Both", GRADIENT, RIM, true, true],
+    ]) {
+        const hidden = widgetsToHide(values({ lighting_mode, mask_shape, subject_interaction }), mask);
+        assert.equal(
+            hidden.has("inner_circle_radius"), hiddenExpected,
+            [lighting_mode, mask_shape, subject_interaction, mask].join(" / ")
+        );
+    }
+});
+
+test("a workflow load and a mask wire update the node with no draw loop", async () => {
+    // Nodes 2.0 never calls onDrawForeground, so nothing here may rely on it.
+    const node = makeNode();
+    node.inputs = [{ name: "image", link: null }, { name: "mask", link: null }];
+    let upstream = 0;
+    node.onConfigure = () => { upstream += 1; };
+    await getExtension("ReLight.ui").nodeCreated(node, app);
+
+    widget(node, "num_light_sources").value = 3;
+    widget(node, "subject_interaction").value = "Light in front of subject";
+    node.onConfigure({});
+    assert.equal(upstream, 1);
+    assert.equal(widget(node, "light3_position_x").hidden, false);
+    assert.ok(!widget(node, "outer_gamma").hidden);
+
+    node.inputs[1].link = 7;
+    node.onConnectionsChange(1, 1, true);
+    assert.equal(widget(node, "outer_gamma").hidden, true);
+});

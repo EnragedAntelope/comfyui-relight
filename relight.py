@@ -447,11 +447,14 @@ class ReLight(io.ComfyNode):
         if abs(contrast) > 0.1:
             # PIL blends against a flat grey of the image's mean luminance.
             mean = cls._luma(result).mean(dim=(1, 2, 3), keepdim=True)
-            result = (mean + (result - mean) * (1.0 + contrast / 100.0)).clamp(0.0, 1.0)
+            # Floored at 0 (flat grey): effect_strength can scale the value past
+            # -100, and a negative factor inverts the image.
+            result = (mean + (result - mean) * max(0.0, 1.0 + contrast / 100.0)).clamp(0.0, 1.0)
 
         if abs(saturation) > 0.1 and not is_single_channel:
             gray = cls._luma(result)
-            result = (gray + (result - gray) * (1.0 + saturation / 100.0)).clamp(0.0, 1.0)
+            # Same floor: a negative factor swaps every hue for its complement.
+            result = (gray + (result - gray) * max(0.0, 1.0 + saturation / 100.0)).clamp(0.0, 1.0)
 
         if (abs(temperature) > 0.1 or abs(tint) > 0.1) and not is_single_channel:
             gains = torch.tensor(
@@ -647,7 +650,7 @@ class ReLight(io.ComfyNode):
         # This ensures rim light only appears where the original light would hit the edge
         rim_light_raw = light_mask_np * edge_mask
 
-        # 3. Directional Modulation: Make rim brighter where light hits edge from behind
+        # 3. Directional Modulation: brighten the edges this light can reach
         y_grid, x_grid = cls._pixel_grid(width, height)
         light_x_px, light_y_px = light_position_x * width, light_position_y * height
         light_dir_x, light_dir_y = x_grid - light_x_px, y_grid - light_y_px
@@ -658,7 +661,15 @@ class ReLight(io.ComfyNode):
         grad_magnitude_norm = np.where(grad_magnitude < 1e-6, 1, grad_magnitude)
         normal_x, normal_y = edge_x / grad_magnitude_norm, edge_y / grad_magnitude_norm
         dot_product = light_dir_x * normal_x + light_dir_y * normal_y
-        directional_factor = np.clip((-dot_product + 1) / 2, 0, 1)
+        # A light hidden behind the subject wraps every edge; one beside the
+        # subject only reaches the edges facing it. `wrap` runs from 1 (hidden)
+        # to -1 (in the open), softened over a small window so a light on the
+        # silhouette's edge does not flip the whole rim at once.
+        window = max(1, int(min(width, height) * 0.05))
+        row, col = min(int(light_y_px), height - 1), min(int(light_x_px), width - 1)
+        coverage = fg_mask_np[max(0, row - window):row + window + 1, max(0, col - window):col + window + 1].mean()
+        wrap = 2.0 * float(coverage) - 1.0
+        directional_factor = np.clip((1 - wrap * dot_product) / 2, 0, 1)
         directional_factor = np.power(directional_factor, 1.5)
         final_mask_np = np.clip(rim_light_raw * directional_factor, 0.0, 1.0)
 
@@ -1068,7 +1079,8 @@ class ReLight(io.ComfyNode):
 
             # --- Create Base Light Masks (position-only, shared across the batch) ---
             if use_gradient_mode:
-                dx, dy = light["position_x"] - 0.5, light["position_y"] - 0.5
+                # Aim from the light into the frame: a light at the right edge shines left.
+                dx, dy = 0.5 - light["position_x"], 0.5 - light["position_y"]
                 angle = math.degrees(math.atan2(dy, dx))
                 inner_mask_base = cls.create_gradient_mask(width, height, light["position_x"], light["position_y"], light["inner_radius"], angle).to(device)
                 outer_mask_base = cls.create_gradient_mask(width, height, light["position_x"], light["position_y"], light["outer_radius"], angle).to(device)

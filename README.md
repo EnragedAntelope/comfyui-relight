@@ -8,11 +8,11 @@
 
 ReLight is a single, self-contained ComfyUI node that adds up to 3 positionable light sources to any image — colored additive light, precise color correction, or both — with presets, directional gradients, rim lighting, and mask-aware 3D occlusion including a cast shadow. It's fast and deterministic: pure image processing, no diffusion pass, no models to download.
 
-![The ReLight node in a ComfyUI workflow: an image and a mask in, the relit result and the debug view out](docs/images/relight-workflow.jpg)
+![The ReLight node in a ComfyUI workflow: an image and a mask in, the relit result and the debug view out](https://raw.githubusercontent.com/EnragedAntelope/comfyui-relight/main/docs/images/relight-workflow.jpg)
 
 Two coloured lights, one behind the subject: a warm key from the upper right and a cool fill from the lower left. The third output, wired to the second preview, is the debug view — it shows where each light sits and which zones it covers, and it only draws when something is connected to it.
 
-![Before, and the same frame under two presets](docs/images/before-and-after.jpg)
+![Before, and the same frame under two presets](https://raw.githubusercontent.com/EnragedAntelope/comfyui-relight/main/docs/images/before-and-after.jpg)
 
 ## 🔧 Install
 
@@ -69,17 +69,17 @@ A ready-to-load workflow is included: [example_workflows/relight_basic.json](htt
 
 Lights 2 and 3 appear when `num_light_sources` asks for them, colour controls appear in the modes that use them, grading controls in the modes that use *those*, and the rim and shadow controls only when the light is behind the subject. The node resizes to fit, so the same node is a short panel or a tall one depending on what you actually asked it to do.
 
-![The same node in two configurations: one light in grading-only mode, and three lights in Both with the light behind the subject](docs/images/node-shows-only-live-controls.png)
+![The same node in two configurations: one light in grading-only mode, and three lights in Both with the light behind the subject](https://raw.githubusercontent.com/EnragedAntelope/comfyui-relight/main/docs/images/node-shows-only-live-controls.png)
 
 Anything the selected preset has taken over is greyed out rather than hidden — so picking a preset never reshuffles the node under your pointer — and the greyed label carries the preset's own value, which is how you learn what "Spotlight" is actually doing.
 
-![preset None beside preset Spotlight, whose overridden controls are greyed and labelled with the preset's values](docs/images/preset-greyed-controls.png)
+![preset None beside preset Spotlight, whose overridden controls are greyed and labelled with the preset's values](https://raw.githubusercontent.com/EnragedAntelope/comfyui-relight/main/docs/images/preset-greyed-controls.png)
 
 ### Visual debugging with nothing to switch on
 
 Connect the `debug_image` output to a preview and you get a view of where every light sits and which zones it covers. Disconnect it and the node stops drawing it. There is no toggle to remember, and everything drawn scales with the frame, so it stays readable at full render resolution rather than becoming a dark rectangle in a preview thumbnail.
 
-![The debug view: a legend, the inner and outer mask zones tinted red and blue, and a labelled marker at each light's position](docs/images/debug-view.jpg)
+![The debug view: a legend, the inner and outer mask zones tinted red and blue, and a labelled marker at each light's position](https://raw.githubusercontent.com/EnragedAntelope/comfyui-relight/main/docs/images/debug-view.jpg)
 
 ### Production-Ready Features
 
@@ -232,9 +232,9 @@ Simulate soft moonlight streaming through a window:
 | Debug view is a bordered panel of text | Nothing is connected to `debug_image`. Wire it to a preview; it draws itself as soon as something consumes it |
 | Node fails to load | ComfyUI must be 0.3.48 or newer. ReLight installs nothing of its own; numpy, Pillow, scipy and torch all come with ComfyUI |
 | Poor mask quality | Use RemBG from ComfyUI Essentials for better masks |
-| Preset not working as expected | Check `lighting_mode` — the preset sets it, and "Colored Light" ignores every `inner_*`/`outer_*` value |
+| Preset not working as expected | Check `lighting_mode`. Only "Warm Sunset Glow", "Cool Blue Moonlight" and "Rim Light (Behind)" set it; the other presets are pure grades, and "Colored Light" ignores every `inner_*`/`outer_*` value |
 | Subject looks unlit / effect appears reversed | Your mask may be inverted — ReLight expects white=subject, black=background (invert it upstream with an InvertMask node) |
-| Half the controls are missing | They are hidden because they do nothing in the current mode. Raise `num_light_sources`, or change `lighting_mode` / `subject_interaction`, and they come back |
+| Half the controls are missing | They are hidden because they do nothing in the current mode. Raise `num_light_sources`, or change `lighting_mode` / `mask_shape` / `subject_interaction`, and they come back. The `outer_*` controls are hidden while a subject-aware mode has a mask |
 | A workflow saved before v4.0.0 looks wrong | Reload the page. The migration runs when the workflow loads and needs ReLight's frontend files, which arrive on a ComfyUI restart after updating |
 
 ## 📚 Detailed Parameters Reference
@@ -252,13 +252,13 @@ Simulate soft moonlight streaming through a window:
   - **Color Correction** — grades an inner zone with the `inner_*` values and the ring around it with the `outer_*` values. The light's RGB and intensity are unused
   - **Colored Light** — adds coloured light on top of the image, using the light's RGB and `light_intensity`. The grading values are unused
   - **Both** — the coloured light goes on first, then the grade is applied to the lit result. Identical to chaining two ReLight nodes with the same settings, one in each single mode
-- **mask_shape**: **Radial falloff** is a lamp — full strength inside `inner_circle_radius`, fading to nothing at `outer_circle_radius`. **Directional gradient** is light arriving from one side, for sunset rays and window light
+- **mask_shape**: **Radial falloff** is a lamp - full strength inside `inner_circle_radius`, fading to nothing at `outer_circle_radius`. **Directional gradient** is light arriving from one side, for sunset rays and window light: it shines from the light's position toward the centre of the frame, so put the light at the edge the light should come from
 
 ### Subject interaction
 - **subject_interaction**:
   - **None** — lights the whole frame evenly. No mask needed
   - **Light in front of subject** — the subject catches more light than the background
-  - **Light behind subject (rim)** — three things at once: a rim highlight along the subject's edge, a background glow with radial falloff, and a shadow the subject casts across the background. Background light is masked off the subject *after* the blur, so it can never wash back over the silhouette
+  - **Light behind subject (rim)** - three things at once: a rim highlight along the subject's edge (every edge when the light sits behind the silhouette, the edges facing it when the light is off to one side), a background glow with radial falloff, and a shadow the subject casts across the background. Background light is masked off the subject *after* the blur, so it can never wash back over the silhouette
 - **remove_background**: Composite the lit result back over the untouched original using the mask, so only the subject is relit. Despite the name it removes nothing. Ignored by the two subject-aware modes, which already light foreground and background separately
 
 ### Global modifiers
@@ -302,6 +302,15 @@ ruff check .
 ```
 
 ### 🔄 Updates
+
+- **v4.1.0** - Lights that pointed the wrong way, and controls that hid at the wrong time
+  - **Fixed: "Directional gradient" shone out of the frame.** A light at the right edge lit only the strip to its right and put exactly nothing on the subject. It now shines from its position into the picture, so "Warm Sunset Glow" finally reaches the subject
+  - **Fixed: the rim landed on the wrong side of the subject.** With a light behind and to one side, the edge facing it stayed dark and the far edge, inside the cast shadow, was lit. The rim now falls on the edges facing the light. A light hidden behind the silhouette still rims every edge, exactly as before
+  - **Fixed: a high `effect_strength` could invert the image.** Saturation or contrast scaled past -100 went negative, turning hues into their complements and tones into a negative. Both now stop at fully grey
+  - **Fixed: live controls were hidden and dead ones shown.** With "Warm Sunset Glow", "Cool Blue Moonlight" or "Rim Light (Behind)" selected, the colours of lights 2 and 3 could be hidden while lighting the image. The `outer_*` controls and the inner radii are now hidden whenever nothing reads them
+  - **Fixed: Nodes 2.0 showed the wrong controls after loading a workflow.** Visibility was refreshed on the canvas draw loop, which Nodes 2.0 does not run, and current frontends needed two passes to bring a hidden control back. It now updates on load, undo and wiring, in one pass
+  - **"Fix node (recreate)" keeps a node muted or bypassed**
+  - **Output drift, measured against v4.0.1.** Across every preset, subject interaction and single lighting mode, 36 of 54 combinations are bit-identical. The rest are one of exactly two things: a directional gradient (up to 106/255 on "Warm Sunset Glow"), or a rim light positioned outside the subject's silhouette (up to 64/255). If "Warm Sunset Glow" is now stronger than you want, lower `effect_strength`
 
 - **v4.0.1** - A mask fix and a faster "in front of subject" light
   - **Fixed: a channels-first mask came out blank.** A mask shaped `(batch, 1, height, width)`, as some segmentation nodes emit it, was read as channels-last, so its first pixel column became the whole mask and the subject vanished with no error. It is now recognised and used as-is

@@ -257,3 +257,18 @@ test("an upstream menu handler still contributes its entries", async () => {
     assert.ok(options.some((o) => o.content === "Someone else's entry"));
     assert.ok(options.some((o) => o.content === MENU_LABEL));
 });
+
+test("a recreate keeps the bypass state and shows the restored controls", () => {
+    const graph = makeGraph();
+    const relight = makeRelight(graph, { num_light_sources: 2 });
+    relight.mode = 4; // bypassed
+
+    let fresh;
+    withLiteGraph(graph, () => (fresh = makeRelight(makeGraph())), () => recreateNode(relight));
+
+    assert.equal(fresh.mode, 4, "a bypassed node came back active");
+    // No draw has run: Nodes 2.0 never runs one.
+    const hidden = (name) => Boolean(fresh.widgets.find((w) => w.name === name).hidden);
+    assert.equal(hidden("light2_position_x"), false);
+    assert.equal(hidden("light3_position_x"), true);
+});

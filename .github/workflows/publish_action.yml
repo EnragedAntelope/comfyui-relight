@@ -14,6 +14,7 @@ jobs:
   publish-node:
     name: Publish Custom Node to registry
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     if: ${{ github.repository_owner == 'EnragedAntelope' }}
     steps:
       - name: Check out code

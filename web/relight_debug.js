@@ -72,8 +72,10 @@ function deferToNextFrame(fn) {
 
 /** Does the debug output have at least one link? */
 function debugOutputIsConnected(node) {
-    const output = (node.outputs ?? []).find((slot) => slot.name === DEBUG_OUTPUT);
-    return Boolean(output?.links?.length);
+    const slot = (node.outputs ?? []).findIndex((output) => output.name === DEBUG_OUTPUT);
+    if (slot < 0) return false;
+    // `output.links` is deprecated in newer frontends; keep it as the fallback.
+    return node.isOutputConnected?.(slot) ?? Boolean(node.outputs[slot].links?.length);
 }
 
 /**

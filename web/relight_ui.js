@@ -43,24 +43,32 @@ import { GEOMETRY_KEYS, PRESET_KEYS, PRESET_VALUES, STRENGTH_KEY } from "./relig
  *   value and not the widget's: the widget still holds whatever the user last
  *   set, which is precisely the number the preset is ignoring.
  *
- * Changes are detected on both paths - the widget's own callback for an
- * immediate response, and a re-check on the draw loop, which is what catches a
- * workflow load, an undo, or an API edit that never fires a callback.
+ * Changes are detected on three paths: the widget's own callback for an
+ * immediate response, `onConfigure`/`onConnectionsChange` for a workflow load,
+ * an undo or a mask being wired, and a re-check on the draw loop for an edit
+ * that fires none of those. The draw loop alone is not enough: Nodes 2.0 never
+ * calls `onDrawForeground`.
  */
 
 const NODE_CLASS = "ReLight";
 
 const MODE_CORRECTION = "Color Correction";
 const MODE_COLORED = "Colored Light";
+const SHAPE_GRADIENT = "Directional gradient";
+const SUBJECT_NONE = "None";
 const SUBJECT_RIM = "Light behind subject (rim)";
 
 const COLOUR_WIDGETS = ["light_color_r", "light_color_g", "light_color_b", "light_intensity"];
-const GRADING_WIDGETS = [
-    "inner_brightness", "inner_contrast", "inner_saturation",
-    "inner_temperature", "inner_tint", "inner_gamma",
+const OUTER_GRADING = [
     "outer_brightness", "outer_contrast", "outer_saturation",
     "outer_temperature", "outer_tint", "outer_gamma",
 ];
+const GRADING_WIDGETS = [
+    "inner_brightness", "inner_contrast", "inner_saturation",
+    "inner_temperature", "inner_tint", "inner_gamma",
+    ...OUTER_GRADING,
+];
+const INNER_RADII = ["inner_circle_radius", "light2_inner_radius", "light3_inner_radius"];
 const RIM_WIDGETS = ["rim_amplification", "shadow_strength", "shadow_length"];
 const LIGHT_2 = [
     "light2_position_x", "light2_position_y", "light2_inner_radius", "light2_outer_radius",
@@ -103,12 +111,22 @@ function hideWidget(widget) {
 
 function showWidget(widget) {
     if (!widget.hidden) return false;
-    widget.hidden = false;
+    // Type first: frontend 1.62 ignores `hidden = false` while the type still
+    // says "hidden-*", so the other order needs a second pass to show anything.
     if (widget.__relightType !== undefined) widget.type = widget.__relightType;
+    widget.hidden = false;
     // delete, not reassign: most widgets have no own computeSize, so a saved
     // copy is `undefined` and assigning it back keeps the stub forever.
     delete widget.computeSize;
     return true;
+}
+
+/** Is something wired to the mask input? Without one, subject modes do nothing. */
+function maskIsConnected(node) {
+    const slot = (node.inputs ?? []).findIndex((input) => input.name === "mask");
+    if (slot < 0) return false;
+    // `input.link` is deprecated in newer frontends; keep it as the fallback.
+    return node.isInputConnected?.(slot) ?? node.inputs[slot].link != null;
 }
 
 /**
@@ -116,15 +134,32 @@ function showWidget(widget) {
  *
  * Pure and exported so it can be tested without a canvas.
  */
-export function widgetsToHide(values) {
+export function widgetsToHide(widgetValues, maskConnected = false) {
     const hidden = new Set();
     const add = (names) => names.forEach((name) => hidden.add(name));
+
+    // A preset's modes replace the widgets' in `_load_preset`, so they decide
+    // here too. Otherwise a "Both" preset over a Color Correction widget hides
+    // the colours of lights 2 and 3 while they are lighting the image.
+    const values = { ...widgetValues, ...PRESET_VALUES[widgetValues.preset] };
 
     const mode = values.lighting_mode;
     if (mode === MODE_CORRECTION) add(COLOUR_WIDGETS);
     if (mode === MODE_COLORED) add(GRADING_WIDGETS);
 
-    if (values.subject_interaction !== SUBJECT_RIM) add(RIM_WIDGETS);
+    const isRim = values.subject_interaction === SUBJECT_RIM;
+    if (!isRim) add(RIM_WIDGETS);
+
+    // The subject modes light through one combined mask graded by inner_* only.
+    // With no mask wired they fall back to plain lighting, and outer_* is live.
+    const subjectAware = maskConnected && values.subject_interaction !== SUBJECT_NONE;
+    if (subjectAware) add(OUTER_GRADING);
+
+    // The inner radius shapes the rim mode's glow, and plain light's falloff or
+    // inner grading zone. A gradient carries its own falloff.
+    const isGradient = values.mask_shape === SHAPE_GRADIENT;
+    const usesInnerRadius = subjectAware ? isRim && !isGradient : mode !== MODE_COLORED || !isGradient;
+    if (!usesInnerRadius) add(INNER_RADII);
 
     const lights = Number(values.num_light_sources) || 1;
     if (lights < 2) add(LIGHT_2);
@@ -253,7 +288,7 @@ function fitNode(node) {
  */
 export function applyVisibility(node, { resize = true } = {}) {
     const values = valuesOf(node);
-    const hidden = widgetsToHide(values);
+    const hidden = widgetsToHide(values, maskIsConnected(node));
     const disabled = widgetsToDisable(values);
     let changed = false;
 
@@ -303,9 +338,23 @@ app.registerExtension({
                 };
             }
 
-            // Safety net: re-check on the draw loop. This is what catches a
-            // workflow load, an undo, and any edit made through the API - none
-            // of which run a widget callback.
+            // A workflow load, a paste, an undo and a mask being wired run no
+            // widget callback, and Nodes 2.0 has no draw loop to catch them.
+            for (const hook of ["onConfigure", "onConnectionsChange"]) {
+                const inherited = node[hook];
+                node[hook] = function (...args) {
+                    const result = inherited?.apply(this, args);
+                    try {
+                        applyVisibility(this);
+                    } catch (error) {
+                        warn("could not update widget visibility in " + hook, error);
+                    }
+                    return result;
+                };
+            }
+
+            // Safety net: re-check on the draw loop, for an edit made through
+            // the API that runs none of the hooks above.
             const inheritedDraw = node.onDrawForeground;
             node.onDrawForeground = function (...args) {
                 try {
